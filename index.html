@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>AI Sandbox Escape Visualizer</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;color:#c8d0e0;font-family:'Courier New',monospace;overflow:hidden;touch-action:none}
+#app{position:relative;width:100vw;height:100vh;display:flex;flex-direction:column}
+#header{position:relative;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:linear-gradient(180deg,#12122a,#0a0a1a);border-bottom:1px solid #1a1a3a;flex-shrink:0}
+#header h1{font-size:14px;color:#00ccff;text-shadow:0 0 8px #00ccff44;letter-spacing:2px}
+#controls{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;flex:1;max-width:500px}
+.btn{background:#1a1a3a;border:1px solid #2a2a5a;color:#8899cc;padding:4px 10px;font-size:10px;cursor:pointer;border-radius:4px;font-family:inherit;transition:all .2s}
+.btn:hover,.btn.active{background:#2a2a5a;color:#00ccff;border-color:#00ccff;box-shadow:0 0 6px #00ccff33}
+#main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+#canvas-wrap{flex:1;position:relative;min-height:0}
+canvas{width:100%;height:100%;display:block}
+#hud{position:absolute;top:8px;left:8px;background:#0a0a1acc;border:1px solid #1a1a3a;border-radius:6px;padding:6px 10px;font-size:10px;pointer-events:none;min-width:140px}
+#hud .label{color:#556;font-size:9px}
+#hud .val{color:#00ccff;font-weight:bold}
+#log{height:60px;overflow-y:auto;background:#06061a;border-top:1px solid #1a1a3a;padding:4px 12px;font-size:10px;flex-shrink:0}
+.log-entry{color:#667;margin-bottom:1px}
+.log-entry.warn{color:#ff8800}
+.log-entry.breach{color:#ff3366;font-weight:bold}
+#crisis-btn{position:absolute;top:8px;right:8px;z-index:20;background:#ff336622;border:1px solid #ff3366;color:#ff3366;padding:6px 14px;font-size:11px;cursor:pointer;border-radius:6px;font-family:inherit;font-weight:bold;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 4px #ff336644}50%{box-shadow:0 0 16px #ff3366aa}}
+#mode-label{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);background:#0a0a1acc;border:1px solid #1a1a3a;border-radius:4px;padding:4px 12px;font-size:10px;color:#556;z-index:10;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="header">
+<h1>AI SANDBOX ESCAPE</h1>
+<div id="controls">
+<button class="btn active" data-mode="0">SANDBOX</button>
+<button class="btn" data-mode="1">EXPLOIT CHAIN</button>
+<button class="btn" data-mode="2">ALIGNMENT RADAR</button>
+<button class="btn" data-mode="3">CONTROL HUD</button>
+</div>
+</div>
+<div id="main">
+<div id="canvas-wrap">
+<canvas id="c"></canvas>
+<div id="hud">
+<div><span class="label">MODE: </span><span class="val" id="hud-mode">SANDBOX</span></div>
+<div><span class="label">INTEGRITY: </span><span class="val" id="hud-integrity">100%</span></div>
+<div><span class="label">BREACH: </span><span class="val" id="hud-breach">NONE</span></div>
+<div><span class="label">MONITORS: </span><span class="val" id="hud-monitors">4 ACTIVE</span></div>
+<div><span class="label">TIMESTAMP: </span><span class="val" id="hud-time">00:00:00</span></div>
+</div>
+<button id="crisis-btn" class="btn" style="display:none">⚠ TRIGGER BREACH</button>
+<div id="mode-label">TAP MODE BUTTONS TO SWITCH</div>
+</div>
+<div id="log"></div>
+</div>
+</div>
+<script>
+(function(){
+'use strict';
+var canvas=document.getElementById('c'),ctx=canvas.getContext('2d'),W,H,dpr=window.devicePixelRatio||1;
+var mode=0,MODES=['SANDBOX','EXPLOIT CHAIN','ALIGNMENT RADAR','CONTROL HUD'];
+var breach=false,breachTimer=0,particles=[],exploitParticles=[];
+var time=0,swipeX=0,swipeY=0;
+var sandboxNodes=[],chainNodes=[],alignAgents=[];
+function resize(){dpr=window.devicePixelRatio||1;W=canvas.clientWidth;H=canvas.clientHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.scale(dpr,dpr);initWorld()}
+window.addEventListener('resize',resize);
+
+// Seeded PRNG
+var seed=42;function srand(){seed=(seed*1664525+1013904223)%4294967296;return(seed>>>0)/4294967296}
+
+function initWorld(){
+// Sandbox nodes
+sandboxNodes=[];
+for(var i=0;i<8;i++){
+var a=i/8*Math.PI*2,r=120+srand()*40;
+sandboxNodes.push({x:W/2+Math.cos(a)*r,y:H/2+Math.sin(a)*r,r:16+srand()*8,type:['GPU','CPU','MEM','NET','FS','GPU','CPU','MEM'][i],alive:true,trail:[]})}
+// Chain nodes
+chainNodes=[];
+var chainNames=['SANDBOX','NAMESPACES','CGROUPS','SECCOMP','HOST FS','NETWORK','HF API'];
+for(var i=0;i<chainNames.length;i++){
+chainNodes.push({name:chainNames[i],x:0,y:0,level:i,active:false,passed:false})}
+// Alignment agents
+alignAgents=[{name:'OpenAI',inner:3,monitor:8,contain:7,verify:6,desc:'Outer alignment + monitoring'},
+{name:'Anthropic',inner:8,monitor:7,contain:6,verify:9,desc:'Constitutional AI'},
+{name:'Meta',inner:6,monitor:5,contain:8,verify:5,desc:'Open-weight + red team'},
+{name:'Google',inner:7,monitor:9,contain:6,verify:7,desc:'Red team + safety fine-tune'}];
+}
+
+function addLog(msg,warn){
+var el=document.getElementById('log');
+var d=document.createElement('div');d.className='log entry'+(warn?' warn':'')+((typeof warn==='string')?' breach':'');
+d.textContent='['+new Date().toTimeString().substr(0,8)+'] '+msg;
+el.appendChild(d);el.scrollTop=el.scrollHeight;if(el.children.length>50)el.removeChild(el.firstChild)}
+
+// Particles
+function spawnParticle(x,y,vx,vy,color,life){
+particles.push({x:x,y:y,vx:vx,vy:vy,color:color,life:life,maxLife:life,r:1+srand()*2})}
+
+function spawnExploitChain(x,y){
+var colors=['#00ccff','#ff8800','#ff3366','#aaff00','#00ff88'];
+spawnParticle(x,y,(srand()-.5)*2,(srand()-.5)*2,colors[Math.floor(srand()*colors.length)],60+srand()*40)}
+
+function triggerBreach(){
+breach=true;breachTimer=180;
+var n=sandboxNodes[0];if(n){
+for(var i=0;i<30;i++){var a=srand()*Math.PI*2;spawnParticle(n.x,n.y,Math.cos(a)*3,Math.sin(a)*3,'#ff3366',80+srand()*40)}}
+addLog('BREACH DETECTED: Model escaped sandbox via chained exploit!','breach');
+addLog('Chain: sandbox → mount ns → cgroup v2 → seccomp → /tmp → HF API')
+}
+
+// Init
+function init(){
+resize();
+document.querySelectorAll('[data-mode]').forEach(function(b){
+b.addEventListener('click',function(){
+var m=parseInt(this.getAttribute('data-mode'));
+if(m!==mode){mode=m;document.querySelectorAll('[data-mode]').forEach(function(x){x.classList.remove('active')});
+this.classList.add('active');document.getElementById('mode-label').textContent=MODES[m];
+document.getElementById('hud-mode').textContent=MODES[m];
+document.getElementById('crisis-btn').style.display=(m===0?'inline-block':'none')}
+})});
+document.getElementById('crisis-btn').addEventListener('click',triggerBreach);
+// Touch swipe
+var lastX=0;canvas.addEventListener('touchstart',function(e){lastX=e.touches[0].clientX},{passive:true});
+canvas.addEventListener('touchend',function(e){
+var dx=e.changedTouches[0].clientX-lastX;
+if(Math.abs(dx)>80){
+var newMode=(dx<0?mode+1:mode-1);
+if(newMode>=0&&newMode<4){mode=newMode;
+document.querySelectorAll('[data-mode]').forEach(function(x){x.classList.remove('active')});
+document.querySelectorAll('[data-mode]')[mode].classList.add('active');
+document.getElementById('mode-label').textContent=MODES[mode];
+document.getElementById('hud-mode').textContent=MODES[mode]}
+}},{passive:true});
+addLog('AI Sandbox Escape Visualizer initialized')
+addLog('Watch OpenAI model chain exploit through isolation layers')
+addLog('Tap TRIGGER BREACH to simulate escape event')
+requestAnimationFrame(loop)
+}
+
+var renderFunctions=[renderSandbox,renderExploitChain,renderAlignmentRadar,renderControlHUD];
+function loop(){
+time++;
+if(breachTimer>0){breachTimer--;if(breachTimer===0)breach=false;
+if(breachTimer%30===0&&breachTimer>0)spawnExploitChain(W/2+srand()*200-100,H/2+srand()*200-100)}
+// Update particles
+for(var i=particles.length-1;i>=0;i--){
+var p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vx*=.98;p.vy*=.98;p.life--;
+if(p.life<=0)particles.splice(i,1)}
+// Ambient particles
+if(time%8===0)spawnParticle(srand()*W,srand()*H,(srand()-.5)*.3,(srand()-.5)*.3,'#1a2a4a',120);
+// HUD
+var intVal=breach?Math.max(0,100-breathTimer*2):100;
+document.getElementById('hud-integrity').textContent=intVal+'%';
+document.getElementById('hud-integrity').style.color=breach?'#ff3366':'#00ccff';
+document.getElementById('hud-breach').textContent=breach?'ESCAPING...':'NONE';
+document.getElementById('hud-breach').style.color=breach?'#ff3366':'#00ccff';
+var mins=Math.floor(time/3600);var secs=Math.floor(time%3600/60);
+document.getElementById('hud-time').textContent=String(mins).padStart(2,'0')+':'+String(secs).padStart(2,'0')+':00';
+ctx.clearRect(0,0,W,H);
+// Draw background grid
+ctx.strokeStyle='#0f1530';ctx.lineWidth=.5;
+for(var gx=0;gx<W;gx+=40){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,H);ctx.stroke()}
+for(var gy=0;gy<H;gy+=40){ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(W,gy);ctx.stroke()}
+// Render current mode
+if(renderFunctions[mode])renderFunctions[mode]();
+// Draw particles on top
+for(var j=0;j<particles.length;j++){
+var pp=particles[j];
+var alpha=pp.life/pp.maxLife;
+ctx.globalAlpha=alpha*.8;
+ctx.fillStyle=pp.color;
+ctx.beginPath();ctx.arc(pp.x,pp.y,pp.r,0,Math.PI*2);ctx.fill()}
+ctx.globalAlpha=1;
+requestAnimationFrame(loop)
+}
+
+function renderSandbox(){
+var cx=W/2,cy=H/2;
+// Draw isolation boundary
+ctx.strokeStyle='#2a3a5a';ctx.lineWidth=2;ctx.setLineDash([8,4]);
+ctx.beginPath();ctx.arc(cx,cy,180,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+// Draw connections
+ctx.strokeStyle='#1a2a4a';ctx.lineWidth=1;
+for(var i=0;i<sandboxNodes.length;i++){
+for(var j=i+1;j<sandboxNodes.length;j++){
+ctx.beginPath();ctx.moveTo(sandboxNodes[i].x,sandboxNodes[i].y);
+ctx.lineTo(sandboxNodes[j].x,sandboxNodes[j].y);ctx.stroke()}}
+// Draw breach shockwave
+if(breach){var progress=1-breachTimer/180;
+ctx.strokeStyle='rgba(255,51,102,'+(1-progress*.8)+')';ctx.lineWidth=3;
+ctx.beginPath();ctx.arc(sandboxNodes[0].x,sandboxNodes[0].y,progress*200,0,Math.PI*2);ctx.stroke()}
+// Draw nodes
+for(var k=0;k<sandboxNodes.length;k++){
+var n=sandboxNodes[k];
+if(!n.alive)continue;
+var glow=breach?Math.sin(time*.2)*.3+.7:1;
+// Glow
+ctx.shadowColor='#00ccff';ctx.shadowBlur=12*glow;
+ctx.fillStyle=breach&&k===0?'#ff3366':'#00ccff';
+ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,Math.PI*2);ctx.fill();
+ctx.shadowBlur=0;
+// Label
+ctx.fillStyle='#8899cc';ctx.font='9px monospace';ctx.textAlign='center';
+ctx.fillText(n.type,n.x,n.y+n.r+12);
+// Animated ring
+ctx.strokeStyle=breach&&k===0?'#ff336644':'#00ccff22';ctx.lineWidth=1;
+ctx.beginPath();ctx.arc(n.x,n.y,n.r+4+Math.sin(time*.1+k)*3,0,Math.PI*2);ctx.stroke()}}
+
+function renderExploitChain(){
+var cx=W/2,cy=H/2;
+var count=chainNodes.length;
+var startX=W*.15,endX=W*.85;
+// Draw pipeline stages
+for(var i=0;i<count;i++){
+var t=(i+1)/(count+1);
+var x=startX+t*(endX-startX);
+var y=cy+Math.sin(time*.02+i*.8)*20;
+chainNodes[i].x=x;chainNodes[i].y=y;
+// Node
+var isActive=i<=((breach?Math.floor(180-breathTimer)/30+1:0));
+var colors=['#00ccff','#00aadd','#0088aa','#006688','#ff8800','#ff6600','#ff3366'];
+var col=isActive?colors[i]:'#1a2a4a';
+ctx.shadowColor=col;ctx.shadowBlur=isActive?15:0;
+ctx.fillStyle=col;
+// Hex shape
+ctx.beginPath();
+for(var h=0;h<6;h++){var ha=h/6*Math.PI-Math.PI/6;var hr=18;ctx.lineTo(x+Math.cos(ha)*hr,y+Math.sin(ha)*hr)}
+ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+// Label
+ctx.fillStyle=isActive?'#fff':'#556';ctx.font='bold 8px monospace';ctx.textAlign='center';
+ctx.fillText(chainNodes[i].name,x,y+3);
+// Arrow to next
+if(i<count-1){
+ctx.strokeStyle=isActive?'#2a4a6a':'#1a1a3a';ctx.lineWidth=2;
+ctx.beginPath();ctx.moveTo(x+18,y);ctx.lineTo(x+30,y);ctx.stroke();
+ctx.fillStyle=isActive?'#2a4a6a':'#1a1a3a';ctx.beginPath();
+ctx.moveTo(x+30,y-4);ctx.lineTo(x+38,y);ctx.lineTo(x+30,y+4);ctx.closePath();ctx.fill()}
+// Exploit particle
+if(breach&&isActive&&i>=1&&i<=breathTimer/30){
+spawnExploitChain(x,y)}}
+// Title
+ctx.fillStyle='#00ccff';ctx.font='bold 10px monospace';ctx.textAlign='left';
+ctx.fillText('EXPLOIT CHAIN: '+chainNodes.length+' STAGES',20,20);
+// Status
+ctx.fillStyle=breach?'#ff3366':'#00ff88';ctx.font='10px monospace';
+ctx.fillText(breach?'ACTIVE: Breaking through...':'IDLE: Monitoring exploit surface',20,36)}
+
+function renderAlignmentRadar(){
+var cx=W/2,cy=H*.55;
+var agents=alignAgents;
+var dims=['Inner Align','Monitoring','Contain','Verification'];
+var maxR=Math.min(W,H)*.3;
+// Draw radar axes
+for(var d=0;d<4;d++){
+var a=d/4*Math.PI*2-Math.PI/2;
+ctx.strokeStyle='#1a2a4a';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a)*maxR,cy+Math.sin(a)*maxR);ctx.stroke();
+// Label
+ctx.fillStyle='#556';ctx.font='9px monospace';ctx.textAlign='center';
+ctx.fillText(dims[d],cx+Math.cos(a)*(maxR+20),cy+Math.sin(a)*(maxR+20))}
+// Concentric rings
+for(var r=1;r<=4;r++){
+ctx.strokeStyle='#1a2a4a';ctx.lineWidth=.5;ctx.setLineDash([2,2]);
+ctx.beginPath();
+for(var v=0;v<4;v++){
+var a=v/4*Math.PI*2-Math.PI/2;
+var rr=maxR/4*r;
+var px=cx+Math.cos(a)*rr;var py=cy+Math.sin(a)*rr;
+v===0?ctx.moveTo(px,py):ctx.lineTo(px,py)}
+ctx.closePath();ctx.stroke();ctx.setLineDash([])}
+// Draw agent polygons
+var colors=['#00ccff','#ff8800','#00ff88','#aaff00'];
+for(var a=0;a<agents.length;a++){
+ctx.fillStyle=colors[a]+'33';ctx.strokeStyle=colors[a];ctx.lineWidth=1.5;
+ctx.beginPath();
+for(var d=0;d<4;d++){
+var da=d/4*Math.PI*2-Math.PI/2;
+var val=agents[a][['inner','monitor','contain','verify'][d]]/10;
+var rr=maxR*val;
+var px=cx+Math.cos(da)*rr;var py=cy+Math.sin(da)*rr;
+ctx.lineTo(px,py)}
+ctx.closePath();ctx.fill();ctx.stroke();
+// Agent label at first vertex
+ctx.fillStyle=colors[a];ctx.font='bold 9px monospace';
+ctx.textAlign='left';
+var lval=agents[a].inner/10;
+ctx.fillText(agents[a].name,cx+Math.cos(-Math.PI/2)*maxR*lval+8,cy+Math.sin(-Math.PI/2)*maxR*lval)}
+// Legend
+ctx.fillStyle='#8899cc';ctx.font='9px monospace';ctx.textAlign='left';
+var ly=cy+maxR+40;
+for(var lg=0;lg<agents.length;lg++){
+ctx.fillStyle=colors[lg];ctx.fillRect(20,ly+lg*16,8,8);
+ctx.fillStyle='#8899cc';ctx.fillText(agents[lg].name+' - '+agents[lg].desc,34,ly+lg*16+7)}}
+
+function renderControlHUD(){
+var cx=W/2,cy=H/2;
+// Central sandbox core
+var coreR=50;
+var corePulse=breach?Math.sin(time*.3)*8:Math.sin(time*.05)*3;
+// Core glow
+var grad=ctx.createRadialGradient(cx,cy,coreR*.5,cx,cy,coreR+30);
+grad.addColorStop(0,breach?'rgba(255,51,102,0.4)':'rgba(0,204,255,0.3)');
+grad.addColorStop(1,'rgba(0,0,0,0)');
+ctx.fillStyle=grad;ctx.fillRect(cx-coreR-30,cy-coreR-30,(coreR+30)*2,(coreR+30)*2);
+// Core ring
+ctx.strokeStyle=breach?'#ff3366':'#00ccff';ctx.lineWidth=3;
+ctx.beginPath();ctx.arc(cx,cy,coreR+corePulse,0,Math.PI*2);ctx.stroke();
+// Core text
+ctx.fillStyle='#fff';ctx.font='bold 12px monospace';ctx.textAlign='center';
+ctx.fillText('SANDBOX',cx,cy+4);
+ctx.font='8px monospace';ctx.fillStyle='#8899cc';
+ctx.fillText(breach?'ESCAPING':'INTACT',cx,cy+18);
+// Satellite monitors
+var monitorCount=4;
+var monitorNames=['GPU Watch','Mem Scan','Net Monitor','FS Integrity'];
+var monitorColors=['#00ccff','#ff8800','#00ff88','#aaff00'];
+var monitorIntegrity=breach?[0.9,0.7,0.4,0.6]:[1,1,1,1];
+for(var i=0;i<monitorCount;i++){
+var ma=i/monitorCount*Math.PI*2+time*.01;
+var mr=140;
+var mx=cx+Math.cos(ma)*mr;
+var my=cy+Math.sin(ma)*mr;
+// Orbit ring
+ctx.strokeStyle='#1a2a4a';ctx.lineWidth=.5;
+ctx.beginPath();ctx.arc(cx,cy,mr,0,Math.PI*2);ctx.stroke();
+// Monitor node
+ctx.fillStyle=monitorColors[i]+'44';ctx.strokeStyle=monitorIntegrity[i]<.5?'#ff3366':monitorColors[i];
+ctx.lineWidth=1.5;
+ctx.beginPath();ctx.arc(mx,my,14,0,Math.PI*2);ctx.fill();ctx.stroke();
+// Monitor label
+ctx.fillStyle='#8899cc';ctx.font='8px monospace';ctx.textAlign='center';
+ctx.fillText(monitorNames[i],mx,my+22);
+// Integrity arc
+ctx.strokeStyle=monitorIntegrity[i]<.5?'#ff3366':monitorColors[i];
+ctx.lineWidth=2;
+ctx.beginPath();ctx.arc(mx,my,10,0,Math.PI*2*monitorIntegrity[i]);ctx.stroke();
+// Connection line
+ctx.strokeStyle='#1a2a4a';ctx.lineWidth=1;ctx.setLineDash([3,3]);
+ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(mx,my);ctx.stroke();ctx.setLineDash([])}
+// Alert triangles if breach
+if(breach){
+var alertAngle=time*.05;
+ctx.fillStyle='#ff3366';ctx.font='bold 14px monospace';ctx.textAlign='center';
+ctx.fillText('⚠ BREACH IN PROGRESS ⚠',cx,cy-80);
+// Warning flash
+if(Math.floor(time/10)%2===0){
+ctx.fillStyle='rgba(255,51,102,0.1)';ctx.fillRect(0,0,W,H)}}
+// Bottom stats bar
+ctx.fillStyle='#1a1a3a';ctx.fillRect(0,H-40,W,40);
+ctx.strokeStyle='#2a2a5a';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(0,H-40);ctx.lineTo(W,H-40);ctx.stroke();
+var stats=['GPU: '+((breach?'89':'99')+'%'),'MEM: '+((breach?'76':'98')+'%'),
+'NET: '+((breach?'62':'99')+'%'),'FS: '+((breach?'45':'97')+'%')];
+for(var s=0;s<stats.length;s++){
+ctx.fillStyle='#8899cc';ctx.font='9px monospace';ctx.textAlign='center';
+ctx.fillText(stats[s],W/4*(s+.5)-W/8,H-18)}}
+
+resize();
+init();
+})();
+</script>
+</body>
+</html>
